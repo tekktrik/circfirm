@@ -6,36 +6,28 @@
 Author(s): Alec Delaney
 """
 
-import shutil
-
 import pytest
 
-import circfirm.backend.cache
+import circfirm.backend
 
 
-# TODO: Parameterize?
-def test_parse_firmware_info() -> None:
-    """Tests the ability to get firmware information."""
-    board_id = "feather_m4_express"
-    language = "en_US"
+@pytest.mark.parametrize("version", ["8.0.0", "9.0.0-beta.2", "10.0.0-rc.1"])
+@pytest.mark.parametrize("language", ["en_US", "zh_Latn_pinyin"])
+def test_parse_firmware_info(version: str, language: str) -> None:
+    """Parse release and prerelease filenames without fetching the firmware."""
+    filename = f"adafruit-circuitpython-feather_m4_express-{language}-{version}.uf2"
+    assert circfirm.backend.parse_firmware_info(filename) == (version, language)
 
-    # Test successful parsing
-    for version in ("8.0.0", "9.0.0-beta.2"):
-        try:
-            board_folder = circfirm.backend.cache.get_board_folder(board_id)
-            circfirm.backend.cache.download_uf2(board_id, version, language)
-            downloaded_filename = [file.name for file in board_folder.glob("*")][0]
 
-            (
-                parsed_version,
-                parsed_language,
-            ) = circfirm.backend.parse_firmware_info(downloaded_filename)
-            assert parsed_version == version
-            assert parsed_language == language
-        finally:
-            # Clean up post tests
-            shutil.rmtree(board_folder)
-
-    # Test failed parsing
-    with pytest.raises(ValueError):
-        circfirm.backend.parse_firmware_info("cannotparse")
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "cannotparse",
+        "adafruit-circuitpython-feather_m4_express-en_US-8.0.uf2",
+        "adafruit-circuitpython-feather_m4_express-unknown-8.0.0.uf2",
+    ],
+)
+def test_invalid_firmware_info(filename: str) -> None:
+    """Reject malformed filenames, incomplete versions and unsupported languages."""
+    with pytest.raises(ValueError, match="Firmware information"):
+        circfirm.backend.parse_firmware_info(filename)

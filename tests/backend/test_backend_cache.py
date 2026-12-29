@@ -7,7 +7,7 @@ Author(s): Alec Delaney
 """
 
 import pathlib
-import shutil
+from unittest.mock import Mock
 
 import pytest
 
@@ -39,32 +39,36 @@ def test_get_uf2_filepath() -> None:
     assert created_path.resolve() == expected_path.resolve()
 
 
-def test_download_uf2() -> None:
-    """Tests the UF2 download functionality."""
-    board_id = "feather_m4_express"
-    language = "en_US"
-    version = "junktext"
+def test_download_uf2(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cache exactly the bytes returned for the requested board and language."""
+    monkeypatch.setattr(circfirm, "UF2_ARCHIVE", str(tmp_path))
+    get = Mock(return_value=Mock(status_code=200, content=b"sample firmware"))
+    monkeypatch.setattr(circfirm.backend.cache.requests, "get", get)
+    board = "feather_m4_express"
+    filename = "adafruit-circuitpython-feather_m4_express-fr-7.0.0.uf2"
 
-    # Test bad download candidate
-    expected_path = (
-        circfirm.backend.cache.get_board_folder(board_id)
-        / f"adafruit-circuitpython-{board_id}-{language}-{version}.uf2"
+    assert not circfirm.backend.cache.is_downloaded(board, "7.0.0", "fr")
+    circfirm.backend.cache.download_uf2(board, "7.0.0", "fr")
+
+    get.assert_called_once_with(
+        f"https://downloads.circuitpython.org/bin/{board}/fr/{filename}"
     )
-    with pytest.raises(ConnectionError):
-        circfirm.backend.cache.download_uf2(board_id, version, language)
-    assert not expected_path.exists()
-    assert not expected_path.parent.exists()
+    assert (tmp_path / board / filename).read_bytes() == b"sample firmware"
+    assert circfirm.backend.cache.is_downloaded(board, "7.0.0", "fr")
+    assert not circfirm.backend.cache.is_downloaded(board, "7.0.0")
 
-    # Test good download candidate
-    assert not circfirm.backend.cache.is_downloaded(board_id, version)
-    version = "7.0.0"
-    circfirm.backend.cache.download_uf2(board_id, version, language)
-    expected_path = (
-        circfirm.backend.cache.get_board_folder(board_id)
-        / f"adafruit-circuitpython-{board_id}-{language}-{version}.uf2"
-    )
-    assert expected_path.exists()
-    assert circfirm.backend.cache.is_downloaded(board_id, version)
 
-    # Clean up post tests
-    shutil.rmtree(expected_path.parent)
+def test_failed_download_uf2(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Leave the cache untouched when the server rejects a request."""
+    monkeypatch.setattr(circfirm, "UF2_ARCHIVE", str(tmp_path))
+    get = Mock(return_value=Mock(status_code=404))
+    monkeypatch.setattr(circfirm.backend.cache.requests, "get", get)
+    board = "feather_m4_express"
+
+    with pytest.raises(ConnectionError, match="Could not download"):
+        circfirm.backend.cache.download_uf2(board, "junktext")
+
+    assert not (tmp_path / board).exists()
+    assert not circfirm.backend.cache.is_downloaded(board, "junktext")

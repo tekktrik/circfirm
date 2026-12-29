@@ -6,8 +6,7 @@
 Author(s): Alec Delaney
 """
 
-import shutil
-from typing import NoReturn
+from unittest.mock import Mock
 
 import pytest
 
@@ -25,54 +24,40 @@ def test_maybe_select_device_no_inputs() -> None:
     assert selected is None
 
 
-@pytest.mark.parametrize(
-    "cached",
-    (
-        (True,),
-        (False,),
-    ),
-)
+@pytest.mark.parametrize("cached", [True, False])
 def test_download_if_needed_cached(
-    monkeypatch: pytest.MonkeyPatch,
-    cached: bool,
+    monkeypatch: pytest.MonkeyPatch, cached: bool
 ) -> None:
-    """Tests the install command when there is a cached firmware and has internet."""
+    """Download exactly once on a cache miss and never on a cache hit."""
     monkeypatch.setattr(
         circfirm.backend.cache, "is_downloaded", lambda _x, _y, _z: cached
     )
-    try:
-        circfirm.cli.download_if_needed(BOARD, VERSION, LANGUAGE)
-    finally:
-        board_folder = circfirm.backend.cache.get_board_folder(BOARD)
-        if board_folder.exists():  # pragma: no cover
-            shutil.rmtree(board_folder)
+    download = Mock()
+    monkeypatch.setattr(circfirm.backend.cache, "download_uf2", download)
+
+    circfirm.cli.download_if_needed(BOARD, VERSION, LANGUAGE)
+
+    if cached:
+        download.assert_not_called()
+    else:
+        download.assert_called_once_with(BOARD, VERSION, LANGUAGE)
 
 
-@pytest.mark.parametrize(
-    "cached,succeeds",
-    (
-        (True, True),
-        (False, False),
-    ),
-)
+@pytest.mark.parametrize("cached", [True, False])
 def test_download_if_needed_cached_no_internet(
     monkeypatch: pytest.MonkeyPatch,
-    mock_no_internet: NoReturn,
+    mock_no_internet: None,
     cached: bool,
-    succeeds: bool,
 ) -> None:
-    """Tests the install command when there is a cached firmware but no internet."""
+    """Use a cached file offline and report a download failure otherwise."""
     monkeypatch.setattr(
         circfirm.backend.cache, "is_downloaded", lambda _x, _y, _z: cached
     )
 
-    try:
-        if succeeds:
+    if cached:
+        circfirm.cli.download_if_needed(BOARD, VERSION, LANGUAGE)
+    else:
+        with pytest.raises(SystemExit) as exc:
             circfirm.cli.download_if_needed(BOARD, VERSION, LANGUAGE)
-        else:
-            with pytest.raises(SystemExit):
-                circfirm.cli.download_if_needed(BOARD, VERSION, LANGUAGE)
-    finally:
-        board_folder = circfirm.backend.cache.get_board_folder(BOARD)
-        if board_folder.exists():  # pragma: no cover
-            shutil.rmtree(board_folder)
+        download_error = 4
+        assert exc.value.code == download_error
